@@ -21,14 +21,15 @@ UDP Tests:
   7.  local_only stdout format (captured and verified)
   8.  mirror_serial=False produces no output (captured and verified)
   9.  local_only(False) clears flag (state check)
-  10. socket created at init() (state check)
+  10. socket created on the first send, not at init() or in local-only mode
        Reinitialization closes the previous socket; loopback verifies all levels.
 
 Option and handler tests:
   13. init(local_only=..., mirror_serial=...) for TCP and UDP; options left out keep their value
   14. log() returns True only when the hub answered (TCP)
   15. firmware without a socket module: both modules load and only print
-  16. logfire_logging: level mapping, wire format, pause after failure, attach() thread
+  16. logfire_logging: level mapping, wire format, pause after failure, attach() thread,
+      repeated attach() replaces the setup, full queue drops records silently
 
 Live Tests (--live only, requires hub at LOGFIRE_HOST:LOGFIRE_PORT):
   11. TCP: sends 4 levels to pylog-tcp, verifies all arrived on hub via /logs
@@ -366,7 +367,6 @@ lf.mirror_serial(False)
 
 import logfire_udp as _lf_udp_mod
 mock = MockSock()
-_lf_udp_mod._sock.close()
 _lf_udp_mod._sock = mock
 
 lf.local_only(True)
@@ -415,20 +415,25 @@ import logfire_udp as _lf_udp_mod2
 check("_local_only flag cleared", not _lf_udp_mod2._local_only)
 
 
-# Test 10: socket created at init() (UDP)
-print("\nTest 10: socket created at init() (UDP)")
+# Test 10: socket created on the first send (UDP)
+print("\nTest 10: socket created on the first send (UDP)")
 lf = fresh_udp()
-import logfire_udp as _lf_udp_mod3
-check("_sock is None before init()", _lf_udp_mod3._sock is None)
-lf.init("TestDevice", "10.0.255.254", 1880)
-check("_sock is not None after init()", _lf_udp_mod3._sock is not None)
+lf.init("TestDevice", "127.0.0.1", 9, mirror_serial=False)   # port 9: discard
+check("no socket after init()", lf._sock is None)
+lf.local_only(True)
+lf.log("local")
+check("no socket in local-only mode", lf._sock is None)
+lf.local_only(False)
+lf.log("first send")
+check("socket created on the first send", lf._sock is not None)
 
 
 print("\nUDP socket reinitialization")
 old_sock = lf._sock
-lf.init("NewDevice", "127.0.0.1", 1880)
+lf.init("NewDevice", "127.0.0.1", 9)
 check("reinitialization closes the old socket", old_sock.fileno() == -1)
-check("reinitialization creates a usable replacement", lf._sock.fileno() >= 0)
+lf.log("after reinitialization")
+check("the next send creates a usable replacement", lf._sock is not None and lf._sock.fileno() >= 0)
 
 
 print("\nUDP loopback delivery")
@@ -540,11 +545,41 @@ with p1, p2:
     while time.monotonic() < deadline and not (FakeTcp.created and FakeTcp.created[0].sent):
         time.sleep(0.01)
     sent = FakeTcp.created[0].sent if FakeTcp.created else []
+    logfire_logging._detach()
 check("attach() sends records at or above its level from a background thread",
       len(sent) == 1 and sent[0].endswith(b"raspi(-3): sent from the background thread"))
-for handler in root.handlers[len(old_handlers):]:
-    root.removeHandler(handler)
+check("_detach() removes the handler", root.handlers == old_handlers)
+
+lf = fresh()
+logfire_logging.logfire = lf
+p1, p2 = fake_sockets([OK_RESPONSE, OK_RESPONSE], [OK_RESPONSE])
+with p1, p2:
+    logfire_logging.attach("first", "127.0.0.1")
+    logfire_logging.attach("second", "127.0.0.1")
+    added = len(root.handlers) - len(old_handlers)
+    logging.getLogger("test").warning("only once")
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and not any(c.sent for c in FakeTcp.created):
+        time.sleep(0.01)
+    time.sleep(0.2)                      # a duplicate from a second sender would arrive now
+    sent = [d for c in FakeTcp.created for d in c.sent]
+    logfire_logging._detach()
+check("a second attach() replaces the first handler", added == 1)
+check("the record is sent once, with the new device name",
+      len(sent) == 1 and sent[0].endswith(b"second(-2): only once"))
 root.setLevel(old_level)
+
+import queue
+full = queue.Queue(2)
+dropper = logfire_logging._DropWhenFull(full)
+old_stderr, sys.stderr = sys.stderr, io.StringIO()
+try:
+    for _ in range(5):
+        dropper.handle(record)
+    errors = sys.stderr.getvalue()
+finally:
+    sys.stderr = old_stderr
+check("a full queue keeps its size and drops new records silently", full.qsize() == 2 and errors == "")
 
 
 # ── Live Delivery Tests ────────────────────────────────────────────────────────

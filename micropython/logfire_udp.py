@@ -49,8 +49,7 @@ def init(device_name, host, port=1880, local_only=None, mirror_serial=None):
         _local_only = local_only
     if mirror_serial is not None:
         _mirror = mirror_serial
-    if socket is not None:
-        _sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # The socket is created on the first send, so local-only use never needs one.
 
 
 def mirror_serial(enable):
@@ -64,13 +63,14 @@ def local_only(enable):
 
 
 def log(message, level=0):
+    global _sock
     if _mirror:
         if level > 0 and level in _LEVEL_NAMES:
             print("[{}] {}".format(_LEVEL_NAMES[level], message))
         else:
             print(message)
 
-    if _local_only or _host is None or _sock is None:
+    if _local_only or _host is None or socket is None:
         return
 
     if level > 0:
@@ -79,6 +79,8 @@ def log(message, level=0):
         payload = "{}: {}".format(_device_name, message)
 
     try:
+        if _sock is None:
+            _sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         addr = socket.getaddrinfo(_host, _port)[0][-1]
         _sock.sendto(payload.encode(), addr)
     except OSError:

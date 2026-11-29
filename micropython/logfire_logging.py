@@ -12,14 +12,16 @@ Usage:
 
     logging.getLogger(__name__).warning("Temperature high")
 
-Without attach() the program logs as usual and LogFire does nothing.
+Without attach() the program logs as usual and LogFire does nothing. Calling
+attach() again replaces the previous setup.
 
 Levels: DEBUG -> 0 (plain), INFO -> 1, WARNING -> 2, ERROR -> 3, CRITICAL -> 4.
 
 Sending runs in a background thread, so a slow or offline hub never blocks
-the program. After a failed send, messages are dropped for PAUSE_S seconds
-instead of trying the hub for each one. Do not call logfire.log() directly
-while attached: logfire.py is not thread-safe.
+the program. At most QUEUE_SIZE messages wait to be sent; newer ones are
+dropped while the queue is full. After a failed send, messages are dropped for
+PAUSE_S seconds instead of trying the hub for each one. Do not call
+logfire.log() directly while attached: logfire.py is not thread-safe.
 
 MicroPython has no standard logging module; use logfire.py directly there.
 """
@@ -33,6 +35,10 @@ import time
 import logfire
 
 PAUSE_S = 30
+QUEUE_SIZE = 1000
+
+_handler = None
+_listener = None
 
 
 def _level(levelno):
@@ -61,14 +67,38 @@ class _SendHandler(logging.Handler):
             self._paused_until = time.monotonic() + PAUSE_S
 
 
+class _DropWhenFull(logging.handlers.QueueHandler):
+    """Queues records for the listener thread; drops them when the queue is full."""
+
+    def enqueue(self, record):
+        try:
+            self.queue.put_nowait(record)
+        except queue.Full:
+            pass  # best effort: drop instead of growing memory or blocking the program
+
+
 def attach(device_name, host, port=1880, level=logging.NOTSET):
     """Send records of the root logger to the hub. level filters what is sent."""
+    global _handler, _listener
+    _detach()  # one sender at a time: logfire.py has a single connection
     # logging prints already, so logfire.py only sends.
     logfire.init(device_name, host, port, local_only=False, mirror_serial=False)
-    records = queue.SimpleQueue()
-    listener = logging.handlers.QueueListener(records, _SendHandler())
-    listener.start()
-    atexit.register(listener.stop)  # send what is still queued when the program ends
-    handler = logging.handlers.QueueHandler(records)
-    handler.setLevel(level)
-    logging.getLogger().addHandler(handler)
+    records = queue.Queue(QUEUE_SIZE)
+    _listener = logging.handlers.QueueListener(records, _SendHandler())
+    _listener.start()
+    _handler = _DropWhenFull(records)
+    _handler.setLevel(level)
+    logging.getLogger().addHandler(_handler)
+
+
+def _detach():
+    """Remove the handler and send what is still queued."""
+    global _handler, _listener
+    if _handler is None:
+        return
+    logging.getLogger().removeHandler(_handler)
+    _listener.stop()
+    _handler = _listener = None
+
+
+atexit.register(_detach)

@@ -60,11 +60,30 @@ validation; UDP remains experimental.
 
 > For a step-by-step guide see [HOWTO.md](HOWTO.md).
 
+### Try it without hardware
+
+You need a running Node-RED. Without one, start it in Docker as described in
+[HOWTO.md → Docker port mapping](HOWTO.md#docker-port-mapping).
+
+1. In Node-RED, open the menu → **Import**, select
+   [`nodered/flow.json`](nodered/flow.json) and click **Deploy**.
+2. Open `http://<node-red-host>:1880/logfire`. Two seconds after the deploy, a
+   `TestDevice` tab shows `Hello World!`.
+3. Send your own message from any computer on the network:
+
+   ```sh
+   curl -H "Content-Type: text/plain" --data-binary "my-laptop(-2): hello from curl" http://<node-red-host>:1880/log
+   ```
+
+   The hub answers `OK` and a `my-laptop` tab shows the message as WARN. In
+   Windows PowerShell, type `curl.exe` instead of `curl`.
+
 ### 1. Hub (Node-RED)
 
-Run `python nodered/build.py` to embed the UI and maintained Function-node
-sources into the flow, then import `nodered/flow.json` into Node-RED. The flow
-serves the UI at `GET /logfire`.
+Import `nodered/flow.json` into Node-RED. The flow serves the UI at
+`GET /logfire`. The checked-in `flow.json` is ready to import; run
+`python nodered/build.py` only after changing `nodered/logfireUI.html` or
+`nodered/functions/*.js`.
 
 The hub periodically saves logs to `/data/logfire_logs.json`. Keep `/data` on a
 persistent volume to retain saved logs when recreating the container. An
@@ -136,8 +155,10 @@ logfire_udp.log("Sensor timeout", 2)
 # logfire_udp.local_only(True)
 ```
 
-See [`micropython/example/main.py`](micropython/example/main.py) (TCP) and
-[`micropython/example/main_udp.py`](micropython/example/main_udp.py) (UDP) for full examples.
+See [`micropython/example/main.py`](micropython/example/main.py) (TCP),
+[`micropython/example/main_udp.py`](micropython/example/main_udp.py) (UDP) and
+[`micropython/example/main_local.py`](micropython/example/main_local.py) (no WiFi,
+print only) for full examples.
 
 ### 4. Python on a Raspberry Pi
 
@@ -160,7 +181,9 @@ logging.getLogger(__name__).warning("Temperature high")
 
 Levels map as DEBUG → 0, INFO → 1, WARNING → 2, ERROR → 3, CRITICAL → 4.
 Sending runs in a background thread, so the program does not wait for the hub.
-After a failed send, messages are dropped for 30 seconds.
+At most 1000 messages wait to be sent; while the queue is full, new messages are
+dropped. After a failed send, messages are dropped for 30 seconds. Calling
+`attach()` again replaces the previous setup.
 
 ### 5. Other senders
 

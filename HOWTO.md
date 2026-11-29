@@ -6,7 +6,8 @@ The Node-RED flow handles the server side — receiving messages, parsing them, 
 
 `nodered/build.py` embeds `logfireUI.html` and the JavaScript sources in
 `nodered/functions/` into `flow.json`, so the imported flow is self-contained.
-Run it before importing, and again whenever either source area changes:
+The repository contains a current `flow.json`, so you can import it directly.
+Run the build after changing either source area:
 
 ```bash
 python nodered/build.py
@@ -244,8 +245,10 @@ logfire_udp.init("DeviceName", "10.0.0.XX", 1880)
 logfire_udp.log("something is off", 2)
 ```
 
-See [`micropython/example/main.py`](micropython/example/main.py) (TCP) and
-[`micropython/example/main_udp.py`](micropython/example/main_udp.py) (UDP) for full working examples.
+See [`micropython/example/main.py`](micropython/example/main.py) (TCP),
+[`micropython/example/main_udp.py`](micropython/example/main_udp.py) (UDP) and
+[`micropython/example/main_local.py`](micropython/example/main_local.py) (no WiFi,
+print only) for full working examples.
 
 ### Testing without a Pico
 
@@ -289,11 +292,14 @@ output, level filtering and switching off are handled by `logging` itself.
 
 `attach(device_name, host, port=1880, level=logging.NOTSET)` adds a handler to
 the root logger. `level` limits what is sent, for example `logging.WARNING` to
-send only warnings and above. Levels map as DEBUG → 0 (plain), INFO → 1,
+send only warnings and above. Calling `attach()` again replaces the previous
+handler and destination; there is only one hub connection per program. Levels map as DEBUG → 0 (plain), INFO → 1,
 WARNING → 2, ERROR → 3, CRITICAL → 4.
 
 - Sending runs in a background thread, so a slow or offline hub does not block
   the program.
+- At most 1000 messages wait to be sent. While the queue is full, new messages
+  are dropped, so a slow hub cannot make memory grow.
 - After a failed send, messages are dropped for 30 seconds instead of trying the
   hub for each one. Messages are not queued for later delivery.
 - Messages still queued when the program exits are sent before it ends. If the
