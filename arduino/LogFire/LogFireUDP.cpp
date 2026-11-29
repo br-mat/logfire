@@ -8,11 +8,17 @@ void LogFireUDPClass::begin(const char* deviceName, const char* host, uint16_t p
     _deviceName = deviceName;
     _host = host;
     _port = port;
+    #ifdef LOGFIRE_NETWORK
     _udp.begin(0);  // bind to any ephemeral local port
+    #endif
 }
 
 void LogFireUDPClass::mirrorSerial(bool enable) {
     _mirrorSerial = enable;
+}
+
+void LogFireUDPClass::setOutput(Print& output) {
+    _output = &output;
 }
 
 void LogFireUDPClass::localOnly(bool enable) {
@@ -23,13 +29,14 @@ void LogFireUDPClass::localOnly(bool enable) {
 void LogFireUDPClass::log(const char* message, uint8_t level) {
     if (_mirrorSerial) {
         if (level > 0 && level <= 4) {
-            Serial.print("[");
-            Serial.print(LEVEL_NAMES[level]);
-            Serial.print("] ");
+            _output->print("[");
+            _output->print(LEVEL_NAMES[level]);
+            _output->print("] ");
         }
-        Serial.println(message);
+        _output->println(message);
     }
 
+    #ifdef LOGFIRE_NETWORK
     if (_localOnly || WiFi.status() != WL_CONNECTED) {
         return;
     }
@@ -44,6 +51,7 @@ void LogFireUDPClass::log(const char* message, uint8_t level) {
     _udp.beginPacket(_host.c_str(), _port);
     _udp.print(payload);
     _udp.endPacket();
+    #endif
 }
 
 void LogFireUDPClass::log(const String& message, uint8_t level) {

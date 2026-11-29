@@ -14,10 +14,64 @@ void LogFireClass::mirrorSerial(bool enable) {
     _mirrorSerial = enable;
 }
 
+void LogFireClass::setOutput(Print& output) {
+    _output = &output;
+}
+
 void LogFireClass::localOnly(bool enable) {
     _localOnly = enable;
+    #ifdef LOGFIRE_NETWORK
     if (enable) _disconnect();
+    #endif
 }
+
+void LogFireClass::log(const char* message, uint8_t level) {
+    if (_mirrorSerial) {
+        if (level > 0 && level <= 4) {
+            _output->print("[");
+            _output->print(LEVEL_NAMES[level]);
+            _output->print("] ");
+        }
+        _output->println(message);
+    }
+
+    #ifdef LOGFIRE_NETWORK
+    if (_localOnly || WiFi.status() != WL_CONNECTED) {
+        _disconnect();
+        return;
+    }
+
+    String body;
+    if (level > 0) {
+        body = _deviceName + "(-" + String(level) + "): " + message;
+    } else {
+        body = _deviceName + ": " + message;
+    }
+
+    // A reused connection may have been closed by the hub: reconnect and retry
+    // once. A failing fresh connection is not retried. Individual socket
+    // timeouts are not an overall deadline for this call.
+    for (uint8_t attempt = 0; attempt < 2; attempt++) {
+        bool reused = _connected;
+        _ensureConnected();
+        int code = _http.POST(body);
+        if (code > 0) {
+            _drainBody();
+            return;
+        }
+        _disconnect();
+        if (!reused) {
+            return;
+        }
+    }
+    #endif
+}
+
+void LogFireClass::log(const String& message, uint8_t level) {
+    log(message.c_str(), level);
+}
+
+#ifdef LOGFIRE_NETWORK
 
 String LogFireClass::_buildUrl() {
     return "http://" + _host + ":" + String(_port) + "/log";
@@ -48,46 +102,6 @@ void LogFireClass::_disconnect() {
     }
 }
 
-void LogFireClass::log(const char* message, uint8_t level) {
-    if (_mirrorSerial) {
-        if (level > 0 && level <= 4) {
-            Serial.print("[");
-            Serial.print(LEVEL_NAMES[level]);
-            Serial.print("] ");
-        }
-        Serial.println(message);
-    }
-
-    if (_localOnly || WiFi.status() != WL_CONNECTED) {
-        _disconnect();
-        return;
-    }
-
-    String body;
-    if (level > 0) {
-        body = _deviceName + "(-" + String(level) + "): " + message;
-    } else {
-        body = _deviceName + ": " + message;
-    }
-
-    // A reused connection may have been closed by the hub: reconnect and retry
-    // once. A failing fresh connection is not retried. Individual socket
-    // timeouts are not an overall deadline for this call.
-    for (uint8_t attempt = 0; attempt < 2; attempt++) {
-        bool reused = _connected;
-        _ensureConnected();
-        int code = _http.POST(body);
-        if (code > 0) {
-            _drainBody();
-            return;
-        }
-        _disconnect();
-        if (!reused) {
-            return;
-        }
-    }
-}
-
 void LogFireClass::_drainBody() {
     // Read the small response body ("OK"). Unread bytes make HTTPClient treat
     // the connection as alive even after the hub closed it.
@@ -100,6 +114,4 @@ void LogFireClass::_drainBody() {
     stream->readBytes(buffer, remaining);
 }
 
-void LogFireClass::log(const String& message, uint8_t level) {
-    log(message.c_str(), level);
-}
+#endif

@@ -3,6 +3,12 @@
 
 #include <Arduino.h>
 
+// Same rule as LogFire.h: without the ESP32/ESP8266 WiFi stack the class is
+// built without network code and log() only prints.
+#if defined(ESP32) || defined(ESP8266)
+  #define LOGFIRE_NETWORK
+#endif
+
 #ifdef ESP32
   #include <WiFi.h>
   #include <WiFiUdp.h>
@@ -18,6 +24,7 @@ public:
     void log(const String& message, uint8_t level = 0);
     void mirrorSerial(bool enable);
     void localOnly(bool enable);
+    void setOutput(Print& output);
 
 private:
     String _deviceName;
@@ -25,7 +32,11 @@ private:
     uint16_t _port = 1880;
     bool _mirrorSerial = true;
     bool _localOnly = false;
+    Print* _output = &Serial;
+
+    #ifdef LOGFIRE_NETWORK
     WiFiUDP _udp;
+    #endif
 };
 
 extern LogFireUDPClass LogFireUDP;

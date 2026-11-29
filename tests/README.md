@@ -15,9 +15,9 @@ compiler or browser test tools.
 
 | Test | What it checks | Needs |
 |---|---|---|
-| `micropython/test_logfire.py` | Client unit tests (TCP + UDP, scripted sockets); `--live` sends to a hub | Python 3 |
+| `micropython/test_logfire.py` | Client unit tests (TCP + UDP, scripted sockets), `init()` options, firmware without `socket`, `logging` handler; `--live` sends to a hub | Python 3 |
 | `tests/persistence_test.js` | Actual save/finalizer sources: deterministic shutdown interleavings, redeploy, failures, real filesystem flush | Node.js |
-| `tests/arduino_retry_test.py` | Actual `LogFire.cpp` with scripted HTTP/WiFi stubs, compiled for both platform branches | Python 3, C++17 host compiler (`g++` by default) |
+| `tests/arduino_retry_test.py` | Actual `LogFire.cpp` with scripted HTTP/WiFi stubs, compiled for both platform branches; `LogFire.cpp` and `LogFireUDP.cpp` built without network code (Serial format, `setOutput`) | Python 3, C++17 host compiler (`g++` by default) |
 | `tests/persistence_lifecycle_test.py` | Real Node-RED stop/redeploy with a deliberately paused save, with and without new dirty data; creates/removes its own containers | Python 3, Docker or Podman |
 | `tests/hub_test.py` | HTTP contract, parser (multi-line, CRLF, UDP), 3 MB cap on insert, persistence across restart, startup buffering, clean-stop flush, flood memory, SIGKILL during writes | Python 3, podman or docker |
 | `tests/mp_tcp_idle_test.py` | `logfire.py` delivers every message after idle pauses (3-30 s) and at 5/8/12 s intervals | Python 3 |
@@ -106,7 +106,9 @@ podman rm -f logfire-test
 The Arduino host tests verify retry decisions with simulated HTTP responses.
 They do not exercise the ESP networking libraries. Compile the examples with
 `pio run -d arduino/LogFire/examples/platformio -e esp32 -e esp8266` and `pio ci`
-for the TCP/UDP `.ino` examples as separate SDK checks. Network behavior still
+for the TCP/UDP `.ino` examples as separate SDK checks. Check the build without
+network code with `pio ci --board uno --lib arduino/LogFire
+arduino/LogFire/examples/serialOnly/serialOnly.ino`. Network behavior still
 needs hardware tests. CPython and MicroPython Unix tests do not verify Pico WiFi or
 socket behavior. Physical-board TCP reconnect behavior and UDP delivery still
 need testing on the supported boards. Process-kill tests do not simulate power

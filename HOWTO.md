@@ -89,9 +89,16 @@ Do not forward port `1880` on the router or expose it to the public internet.
 
 ---
 
-## 2. Arduino (ESP32 / ESP8266)
+## 2. Arduino
 
 `arduino/LogFire/` is a standard Arduino library. Copy it into your PlatformIO project's `lib/` directory, or into `~/Arduino/libraries/` for the Arduino IDE.
+
+Network logging uses the ESP32 or ESP8266 WiFi stack. On other boards (for
+example Arduino Uno, or Raspberry Pi Pico with the Arduino core, including the
+Pico W) the library is built without network code: `begin()` and `log()`
+compile unchanged and `log()` prints to Serial only. The board package sets the
+`ESP32`/`ESP8266` macros that make this choice, so no configuration is needed.
+See `examples/serialOnly/`.
 
 Include the header and call `begin()` once in `setup()`, after WiFi is already connected. Pass it a device name (labels the tab in the UI), the IP of your Node-RED host, and the port (default 1880).
 
@@ -117,11 +124,21 @@ Each `log()` call also prints to Serial by default, so you don't lose your exist
 LogFire.mirrorSerial(false);
 ```
 
+To print to another port, for example a second UART:
+
+```cpp
+LogFire.setOutput(Serial1);
+```
+
 For Serial-only logging without network traffic (useful during development without a hub):
 
 ```cpp
 LogFire.localOnly(true);
 ```
+
+With both `localOnly(true)` and `mirrorSerial(false)`, `log()` does nothing, so
+the calls can stay in the code. Both settings can also be changed while the
+program runs.
 
 The client keeps one connection open between calls. Hubs may close idle
 connections; the client makes one reconnect and resend when a reused
@@ -150,10 +167,12 @@ LogFireUDP.log("something is off", 2);
 ```
 
 If WiFi is not connected, the network send is skipped. Serial mirroring follows
-the `mirrorSerial` setting.
+the `mirrorSerial` setting. On boards other than ESP32/ESP8266, `LogFireUDP`
+prints only, like `LogFire`.
 
 See [`arduino/LogFire/examples/`](arduino/LogFire/examples/) for full working examples
-(`arduinoIDE/` and `platformio/` for TCP, `arduinoIDE_UDP/` for UDP).
+(`arduinoIDE/` and `platformio/` for TCP, `arduinoIDE_UDP/` for UDP, `serialOnly/`
+for boards without WiFi).
 
 ---
 
@@ -185,11 +204,24 @@ Each `log()` call also prints to the REPL by default. To disable:
 logfire.mirror_serial(False)
 ```
 
-For Serial-only logging without network traffic:
+For Serial-only logging without network traffic, pass `local_only=True` to
+`init()`, or call `local_only(True)` at any time:
 
 ```python
+logfire.init("DeviceName", "10.0.0.XX", 1880, local_only=True)
 logfire.local_only(True)
 ```
+
+`init(..., mirror_serial=False)` is the same as calling `mirror_serial(False)`.
+With `local_only=True` and `mirror_serial=False`, `log()` does nothing, so the
+calls can stay in the code. Options left out of `init()` keep their current
+value.
+
+On firmware without networking (for example a Pico without W), `logfire.py` and
+`logfire_udp.py` load without the `socket` module and `log()` only prints.
+
+`log()` returns `True` if the hub answered and `False` otherwise. Ignoring the
+return value is fine.
 
 The module keeps one connection open and reads every response completely. After
 more than four seconds idle, it opens a fresh connection before sending the next
@@ -217,8 +249,8 @@ See [`micropython/example/main.py`](micropython/example/main.py) (TCP) and
 
 ### Testing without a Pico
 
-`micropython/test_logfire.py` runs both clients on standard Python. Without
-arguments it runs the unit tests. With `--live` it also sends to a running hub and
+`micropython/test_logfire.py` runs both clients and the `logging` handler on
+standard Python. Without arguments it runs the unit tests. With `--live` it also sends to a running hub and
 checks delivery via `/logs`. Pass the hub address with `--host`; `--port`
 defaults to `1880` and applies to both HTTP and UDP. Run from the repository root:
 
@@ -228,3 +260,64 @@ python micropython/test_logfire.py --live --host 192.168.1.10 --port 1880
 
 Hub, browser and connection tests against a disposable Node-RED container are
 described in [`tests/README.md`](tests/README.md).
+
+---
+
+## 4. Python on a Raspberry Pi (`logging` module)
+
+Programs on regular Python use the standard `logging` module, so LogFire is one
+more logging output instead of a separate API. Copy `micropython/logfire.py` and
+`micropython/logfire_logging.py` next to your program:
+
+```python
+import logging
+import os
+import logfire_logging
+
+logging.basicConfig(level=logging.INFO)            # console output as usual
+
+if os.environ.get("LOGFIRE_HOST"):                  # send to the hub only when configured
+    logfire_logging.attach("raspi-cam", os.environ["LOGFIRE_HOST"])
+
+log = logging.getLogger(__name__)
+log.info("Camera started")
+log.warning("Temperature high")
+```
+
+Without `attach()`, the program logs as usual and LogFire does nothing. Console
+output, level filtering and switching off are handled by `logging` itself.
+
+`attach(device_name, host, port=1880, level=logging.NOTSET)` adds a handler to
+the root logger. `level` limits what is sent, for example `logging.WARNING` to
+send only warnings and above. Levels map as DEBUG → 0 (plain), INFO → 1,
+WARNING → 2, ERROR → 3, CRITICAL → 4.
+
+- Sending runs in a background thread, so a slow or offline hub does not block
+  the program.
+- After a failed send, messages are dropped for 30 seconds instead of trying the
+  hub for each one. Messages are not queued for later delivery.
+- Messages still queued when the program exits are sent before it ends. If the
+  hub has just gone down, the first failed send can delay the exit by up to two
+  5-second socket timeouts; the remaining messages are then dropped.
+- Do not also call `logfire.log()` directly while attached; `logfire.py` is not
+  thread-safe.
+- Use an IPv4 address for the hub. `logfire.py` opens an IPv4 socket, so a host
+  name that resolves to IPv6 first (on Windows, even `localhost`) cannot
+  connect; the handler reports the error and pauses.
+
+---
+
+## 5. Other senders
+
+`POST /log` takes plain text, so any language or script can send without a
+library. From a shell script:
+
+```bash
+curl -s -m 1 -H "Content-Type: text/plain" --data-binary "backup(-3): disk full" \
+  http://10.0.0.XX:1880/log || true
+```
+
+`-m 1` limits the wait to one second and `|| true` keeps the script running when
+the hub is down. The `Content-Type: text/plain` header is required: without it,
+curl sends a form-encoded body, which the hub rejects with `400`. See
+[Hub API](#hub-api) for the message format.

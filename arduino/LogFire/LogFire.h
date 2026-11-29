@@ -3,6 +3,13 @@
 
 #include <Arduino.h>
 
+// Network logging needs the ESP32 or ESP8266 WiFi stack. On every other board
+// the library is built without network code and log() only prints, so the
+// same sketch compiles on any Arduino board.
+#if defined(ESP32) || defined(ESP8266)
+  #define LOGFIRE_NETWORK
+#endif
+
 #ifdef ESP32
   #include <WiFi.h>
   #include <HTTPClient.h>
@@ -19,6 +26,7 @@ public:
     void log(const String& message, uint8_t level = 0);
     void mirrorSerial(bool enable);
     void localOnly(bool enable);
+    void setOutput(Print& output);
 
 private:
     String _deviceName;
@@ -26,7 +34,9 @@ private:
     uint16_t _port = 1880;
     bool _mirrorSerial = true;
     bool _localOnly = false;
+    Print* _output = &Serial;
 
+    #ifdef LOGFIRE_NETWORK
     HTTPClient _http;
     bool _connected = false;
 
@@ -38,6 +48,7 @@ private:
     void _ensureConnected();
     void _disconnect();
     void _drainBody();
+    #endif
 };
 
 extern LogFireClass LogFire;

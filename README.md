@@ -1,6 +1,6 @@
 # LogFire
 
-A small debug logging setup I put together for WiFi microcontroller projects. When the device is wireless or across the room, `log()` sends the message over HTTP to a Node-RED hub — you can watch it live in the browser. Serial output is mirrored by default so the existing workflow stays intact. Libraries for Arduino (ESP8266/ESP32) and MicroPython (Pico W).
+A small debug logging setup I put together for WiFi microcontroller projects. When the device is wireless or across the room, `log()` sends the message over HTTP to a Node-RED hub — you can watch it live in the browser. Serial output is mirrored by default so the existing workflow stays intact. Libraries for Arduino (network logging on ESP8266/ESP32, Serial only on other boards), MicroPython (Pico W) and Python's `logging` module (for example on a Raspberry Pi). Without a hub, the same `log()` calls print locally or do nothing; see [Switching LogFire off](#switching-logfire-off).
 
 ![LogFire browser UI](logfire.jpg)
 
@@ -41,7 +41,7 @@ logs, not to total hub memory.
 
 | Transport | Node-RED hub | Bundled clients | Status |
 | --- | --- | --- | --- |
-| HTTP over TCP | Yes, `POST /log` | `LogFire` (Arduino), `logfire.py` (MicroPython) | Supported |
+| HTTP over TCP | Yes, `POST /log` | `LogFire` (Arduino), `logfire.py` (MicroPython), `logfire_logging.py` (Python `logging`) | Supported |
 | UDP | Yes, input on UDP port 1880 | `LogFireUDP` (Arduino), `logfire_udp.py` (MicroPython) | Experimental |
 
 Both transports use the same message format, parser and storage path. UDP sends
@@ -72,9 +72,11 @@ unexpected stop can lose changes since the last successful save; an HTTP
 response does not confirm a disk write. See [HOWTO.md](HOWTO.md) for setup and
 delivery limitations.
 
-### 2. Arduino (ESP32 / ESP8266)
+### 2. Arduino
 
-Copy `arduino/LogFire/` into your project's `lib/` directory.
+Copy `arduino/LogFire/` into your project's `lib/` directory. On ESP32 and
+ESP8266, `log()` sends to the hub and prints to Serial. On other boards the
+library is built without network code and the same calls print to Serial only.
 
 ```cpp
 #include <LogFire.h>
@@ -84,7 +86,8 @@ LogFire.begin("MyDevice", "192.168.1.100", 1880);
 LogFire.log("Device booted");              // level 0 (plain)
 LogFire.log("Sensor timeout", 2);          // level 2 (WARN)
 // LogFire.mirrorSerial(false);            // disable Serial echo (on by default)
-// LogFire.localOnly(true);               // Serial only, no network
+// LogFire.localOnly(true);                // Serial only, no network
+// LogFire.setOutput(Serial1);             // print to another port
 ```
 
 **UDP** — fire and forget, without waiting for a hub response:
@@ -100,7 +103,8 @@ LogFireUDP.log("Sensor timeout", 2);
 // LogFireUDP.localOnly(true);
 ```
 
-See [`arduino/LogFire/examples/`](arduino/LogFire/examples/) for full examples (TCP and UDP).
+See [`arduino/LogFire/examples/`](arduino/LogFire/examples/) for full examples
+(TCP, UDP, and `serialOnly/` for boards without WiFi).
 
 ### 3. MicroPython (Pico W / Pico W2)
 
@@ -110,12 +114,14 @@ Copy `micropython/logfire.py` to your Pico W:
 import logfire
 
 logfire.init("MyPico", "192.168.1.100", 1880)
+# logfire.init("MyPico", "192.168.1.100", 1880, local_only=True)   # print only, no network
 
 logfire.log("Device booted")               # level 0 (plain)
 logfire.log("Sensor timeout", 2)           # level 2 (WARN)
-# logfire.mirror_serial(False)             # disable print echo (on by default)
-# logfire.local_only(True)                 # Serial only, no network
 ```
+
+On firmware without networking (for example a Pico without W), the module
+loads and `log()` only prints.
 
 **UDP** — copy `micropython/logfire_udp.py` to your Pico W:
 
@@ -132,6 +138,58 @@ logfire_udp.log("Sensor timeout", 2)
 
 See [`micropython/example/main.py`](micropython/example/main.py) (TCP) and
 [`micropython/example/main_udp.py`](micropython/example/main_udp.py) (UDP) for full examples.
+
+### 4. Python on a Raspberry Pi
+
+Programs on regular Python use the standard `logging` module. Copy
+`micropython/logfire.py` and `micropython/logfire_logging.py` next to your
+program; `attach()` adds the hub as one more logging output:
+
+```python
+import logging
+import os
+import logfire_logging
+
+logging.basicConfig(level=logging.INFO)            # console output as usual
+
+if os.environ.get("LOGFIRE_HOST"):                  # send to the hub only when configured
+    logfire_logging.attach("raspi-cam", os.environ["LOGFIRE_HOST"])
+
+logging.getLogger(__name__).warning("Temperature high")
+```
+
+Levels map as DEBUG → 0, INFO → 1, WARNING → 2, ERROR → 3, CRITICAL → 4.
+Sending runs in a background thread, so the program does not wait for the hub.
+After a failed send, messages are dropped for 30 seconds.
+
+### 5. Other senders
+
+The hub accepts plain text over HTTP, so a shell script needs no library:
+
+```sh
+curl -s -m 1 -H "Content-Type: text/plain" --data-binary "backup(-3): disk full" \
+  http://192.168.1.100:1880/log || true
+```
+
+`-m 1` limits the wait to one second and `|| true` keeps the script running when
+the hub is down. The `Content-Type: text/plain` header is required: without it,
+curl sends a form-encoded body, which the hub rejects.
+
+---
+
+## Switching LogFire off
+
+The `log()` calls can stay in the code. The mode is set once at startup:
+
+| Mode | Arduino | MicroPython | Python `logging` |
+| --- | --- | --- | --- |
+| Hub + local output (default) | `LogFire.begin("pump", host);` | `logfire.init("pump", host)` | `logfire_logging.attach("pump", host)` |
+| Local output only | add `LogFire.localOnly(true);` (automatic on boards other than ESP32/ESP8266) | `init(..., local_only=True)` | do not call `attach()` |
+| No output | add `localOnly(true);` and `mirrorSerial(false);` | `init(..., local_only=True, mirror_serial=False)` | `logging` level settings |
+
+`LogFire.localOnly()`, `logfire.local_only()` and `logfire.mirror_serial()` also
+change the mode while the program runs. Options left out of `init()` keep their
+current value. The UDP clients work the same way.
 
 ---
 
@@ -153,8 +211,10 @@ best-effort debug logs.
 
 - **Hub:** Node-RED (any machine on your local network; tested with 5.0.10)
 - **Flow build:** Python 3 to run `nodered/build.py` before importing the flow
-- **Arduino:** ESP8266 or ESP32 with WiFi connected
-- **MicroPython:** Raspberry Pi Pico W or Pico W2
+- **Arduino:** ESP8266 or ESP32 with WiFi connected for network logging; other
+  boards print to Serial only
+- **MicroPython:** Raspberry Pi Pico W or Pico W2 for network logging
+- **Python:** Python 3 for `logfire_logging.py`
 
 Development and test dependencies are listed in [`tests/README.md`](tests/README.md).
 

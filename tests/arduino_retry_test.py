@@ -18,6 +18,15 @@ def main():
     tests = Path(__file__).resolve().parent
     library = args.source.resolve() / 'arduino' / 'LogFire'
     with tempfile.TemporaryDirectory(prefix='logfire-host-test-') as temporary:
+        # No platform define: the build for boards without the ESP WiFi stack.
+        binary = Path(temporary) / 'local.exe'
+        command = [args.cxx, *args.compiler_arg, '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                   '-I' + str(tests / 'arduino_stubs'), '-I' + str(library),
+                   str(tests / 'arduino_local_test.cpp'), str(library / 'LogFire.cpp'),
+                   str(library / 'LogFireUDP.cpp'), '-o', str(binary)]
+        print('Building host test for boards without WiFi', flush=True)
+        subprocess.run(command, check=True)
+        subprocess.run([str(binary)], check=True)
         for platform in ('ESP32', 'ESP8266'):
             binary = Path(temporary) / (platform + '.exe')
             command = [args.cxx, *args.compiler_arg, '-std=c++17', '-Wall', '-Wextra', '-Werror',

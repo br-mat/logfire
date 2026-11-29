@@ -23,6 +23,7 @@ def connect_wifi():
 wlan = connect_wifi()
 
 logfire_udp.init("PicoLog", LOGFIRE_HOST, LOGFIRE_PORT)
+# logfire_udp.init("PicoLog", LOGFIRE_HOST, LOGFIRE_PORT, local_only=True)  # print only, no network
 logfire_udp.log("Device booted")
 
 counter = 0

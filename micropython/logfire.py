@@ -1,18 +1,28 @@
 """
 LogFire — lightweight debug logging for MicroPython.
-Works on Raspberry Pi Pico W and Pico W2.
+Works on Raspberry Pi Pico W and Pico W2, and on regular Python.
+On firmware without networking (e.g. Pico without W) log() only prints.
 
 Usage:
     import logfire
     logfire.init("MyPico", "10.0.0.XX")
     logfire.log("Device booted")
     logfire.log("Low battery", 2)   # 0=plain 1=INFO 2=WARN 3=ERROR 4=CRITICAL
-    logfire.mirror_serial(False)    # disable Serial mirroring (on by default)
-    logfire.local_only(True)        # Serial only, skip all network I/O
+
+    logfire.init("MyPico", "10.0.0.XX", local_only=True)   # print only, no network
+    logfire.init("MyPico", "10.0.0.XX", local_only=True,
+                 mirror_serial=False)                       # no output at all
+
+    logfire.mirror_serial(False)    # change the same settings while running
+    logfire.local_only(True)
 """
 
-import socket
 import gc
+
+try:
+    import socket
+except ImportError:  # firmware without networking: log() only prints
+    socket = None
 
 try:
     from time import ticks_ms, ticks_diff
@@ -42,12 +52,18 @@ _connected = False
 _last_used = 0
 
 
-def init(device_name, host, port=1880):
-    global _device_name, _host, _port
+def init(device_name, host, port=1880, local_only=None, mirror_serial=None):
+    # Options left at None keep their current value, so code that calls
+    # local_only() or mirror_serial() before init() behaves as before.
+    global _device_name, _host, _port, _local_only, _mirror
     _disconnect()
     _device_name = device_name
     _host = host
     _port = port
+    if local_only is not None:
+        _local_only = local_only
+    if mirror_serial is not None:
+        _mirror = mirror_serial
 
 
 def mirror_serial(enable):
@@ -133,6 +149,7 @@ def _format(message, level):
 
 
 def log(message, level=0):
+    """Print and send one message. Returns True if the hub answered."""
     global _last_used
     if _mirror:
         if level > 0 and level in _LEVEL_NAMES:
@@ -140,8 +157,8 @@ def log(message, level=0):
         else:
             print(message)
 
-    if _local_only or _host is None:
-        return
+    if _local_only or _host is None or socket is None:
+        return False
 
     body = _format(message, level).encode('utf-8')
     request = (
@@ -168,8 +185,9 @@ def log(message, level=0):
             _last_used = ticks_ms()
             if not keep_alive:
                 _disconnect()
-            return
+            return True
         except OSError:
             _disconnect()
             if not reused:
-                return
+                return False
+    return False

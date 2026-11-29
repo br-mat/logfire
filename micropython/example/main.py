@@ -23,8 +23,8 @@ def connect_wifi():
 wlan = connect_wifi()
 
 logfire.init("PicoLog", LOGFIRE_HOST, LOGFIRE_PORT)
-logfire.log("Device booted")  # level 0 (plain) by default
-print("Device booted")
+# logfire.init("PicoLog", LOGFIRE_HOST, LOGFIRE_PORT, local_only=True)  # print only, no network
+logfire.log("Device booted")  # level 0 (plain) by default; also printed to the REPL
 
 counter = 0
 while True:
@@ -32,11 +32,8 @@ while True:
     counter += 1
     if not wlan.isconnected():
         logfire.log("WiFi lost, reconnecting...", 2)  # WARN
-        print("WiFi lost, reconnecting...")
         wlan = connect_wifi()
     lvl = counter % 5  # cycle through 0-4
     logfire.log("Heartbeat #" + str(counter), lvl)
-    print("Heartbeat #" + str(counter))
     if counter % 10 == 0:
         logfire.log("Counter milestone: " + str(counter), 3)  # ERROR
-        print("Counter milestone: " + str(counter))

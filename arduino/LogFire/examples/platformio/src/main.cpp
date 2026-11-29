@@ -33,6 +33,7 @@ void setup() {
     Serial.println(" connected!");
 
     LogFire.begin("ESPLog", LOGFIRE_HOST, LOGFIRE_PORT);
+    // LogFire.localOnly(true);    // Serial only, no network
     LogFire.log("Device booted");  // level 0 (plain) by default
 }
 

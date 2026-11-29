@@ -18,8 +18,12 @@ private:
     std::string text;
 };
 
-struct SerialStub {
-    template <class T> void print(const T&) {}
-    template <class T> void println(const T&) {}
+// Records everything printed so tests can check the exact Serial output.
+class Print {
+public:
+    void print(const char* value) { text += value; }
+    void println(const char* value) { print(value); text += "\r\n"; }
+    std::string text;
 };
-inline SerialStub Serial;
+
+inline Print Serial;

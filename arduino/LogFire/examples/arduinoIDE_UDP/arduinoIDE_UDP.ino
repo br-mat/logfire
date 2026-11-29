@@ -40,6 +40,7 @@ void setup() {
     Serial.println(" connected!");
 
     LogFireUDP.begin("ArduinoLog", LOGFIRE_HOST, LOGFIRE_PORT);
+    // LogFireUDP.localOnly(true);   // Serial only, no network
     LogFireUDP.log("Device booted");
 }
 

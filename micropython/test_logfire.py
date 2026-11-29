@@ -24,6 +24,12 @@ UDP Tests:
   10. socket created at init() (state check)
        Reinitialization closes the previous socket; loopback verifies all levels.
 
+Option and handler tests:
+  13. init(local_only=..., mirror_serial=...) for TCP and UDP; options left out keep their value
+  14. log() returns True only when the hub answered (TCP)
+  15. firmware without a socket module: both modules load and only print
+  16. logfire_logging: level mapping, wire format, pause after failure, attach() thread
+
 Live Tests (--live only, requires hub at LOGFIRE_HOST:LOGFIRE_PORT):
   11. TCP: sends 4 levels to pylog-tcp, verifies all arrived on hub via /logs
   12. UDP: same to pylog-udp (requires the selected UDP port to be reachable)
@@ -443,6 +449,102 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as receiver:
             received = None
         check("UTF-8 datagram delivered at level {}".format(level), received == expected)
 lf._sock.close()
+
+
+# ── Option and handler tests ──────────────────────────────────────────────────
+
+# Test 13: init() keyword arguments (TCP and UDP)
+print("\nTest 13: init() keyword arguments (TCP and UDP)")
+for name, load in (("TCP", fresh), ("UDP", fresh_udp)):
+    lf = load()
+    with patch.object(socket, "getaddrinfo") as resolve:
+        out = capture(lambda: (lf.init("TestDevice", "127.0.0.1", local_only=True),
+                               lf.log("offline", 2)))
+    check(name + ": local_only=True prints and skips DNS", out == "[WARN] offline\n" and not resolve.called)
+    out = capture(lambda: (lf.init("TestDevice", "127.0.0.1", local_only=True, mirror_serial=False),
+                           lf.log("silent")))
+    check(name + ": local_only=True, mirror_serial=False prints nothing", out == "")
+    lf.init("TestDevice", "127.0.0.1")
+    check(name + ": init() without options keeps earlier settings", lf._local_only and not lf._mirror)
+    lf.init("TestDevice", "127.0.0.1", local_only=False, mirror_serial=True)
+    check(name + ": init() options change earlier settings", not lf._local_only and lf._mirror)
+
+
+# Test 14: log() return value (TCP)
+print("\nTest 14: log() reports whether the hub answered (TCP)")
+lf = fresh()
+lf.init("TestDevice", "127.0.0.1", mirror_serial=False)
+p1, p2 = fake_sockets([OK_RESPONSE], [OSError(113, "EHOSTUNREACH")])
+with p1, p2:
+    check("True after a hub response", lf.log("ok") is True)
+    lf._disconnect()
+    check("False when the hub is unreachable", lf.log("down") is False)
+lf.local_only(True)
+check("False in local-only mode", lf.log("local") is False)
+
+
+# Test 15: firmware without networking has no socket module (e.g. Pico without W)
+print("\nTest 15: firmware without a socket module (TCP and UDP)")
+with patch.dict(sys.modules, {"socket": None}):   # makes "import socket" fail
+    lf = fresh()
+    lf_udp = fresh_udp()
+check("TCP module loads without socket", lf.socket is None)
+check("UDP module loads without socket", lf_udp.socket is None)
+out = capture(lambda: (lf.init("TestDevice", "127.0.0.1"), lf.log("no network", 2),
+                       lf_udp.init("TestDevice", "127.0.0.1"), lf_udp.log("no network", 3)))
+check("both print and skip sending", out == "[WARN] no network\n[ERROR] no network\n")
+
+
+# Test 16: logfire_logging (Python logging handler)
+print("\nTest 16: logfire_logging handler")
+import logging
+import logfire_logging
+
+check("levels map to 0-4",
+      [logfire_logging._level(n) for n in (0, 10, 20, 30, 40, 50, 60)] == [0, 0, 1, 2, 3, 4, 4])
+
+record = logging.LogRecord("test", logging.WARNING, __file__, 0, "Temperature %d", (41,), None)
+
+lf = fresh()
+logfire_logging.logfire = lf
+lf.init("raspi", "127.0.0.1", mirror_serial=False)
+sender = logfire_logging._SendHandler()
+p1, p2 = fake_sockets([OK_RESPONSE])
+with p1, p2:
+    sender.handle(record)
+    sent = FakeTcp.created[0].sent if FakeTcp.created else []
+check("record sent as DEVICE(-N): message", len(sent) == 1 and sent[0].endswith(b"raspi(-2): Temperature 41"))
+
+lf = fresh()
+logfire_logging.logfire = lf
+lf.init("raspi", "127.0.0.1", mirror_serial=False)
+sender = logfire_logging._SendHandler()
+p1, p2 = fake_sockets([OSError(113, "EHOSTUNREACH")], [OK_RESPONSE])
+with p1, p2:
+    sender.handle(record)
+    sender.handle(record)
+check("after a failed send, the next record is dropped without a connection attempt",
+      len(FakeTcp.created) == 1)
+
+lf = fresh()
+logfire_logging.logfire = lf
+root = logging.getLogger()
+old_level, old_handlers = root.level, list(root.handlers)
+root.setLevel(logging.DEBUG)
+p1, p2 = fake_sockets([OK_RESPONSE])
+with p1, p2:
+    logfire_logging.attach("raspi", "127.0.0.1", level=logging.INFO)
+    logging.getLogger("test").debug("below the handler level")
+    logging.getLogger("test").error("sent from the background thread")
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and not (FakeTcp.created and FakeTcp.created[0].sent):
+        time.sleep(0.01)
+    sent = FakeTcp.created[0].sent if FakeTcp.created else []
+check("attach() sends records at or above its level from a background thread",
+      len(sent) == 1 and sent[0].endswith(b"raspi(-3): sent from the background thread"))
+for handler in root.handlers[len(old_handlers):]:
+    root.removeHandler(handler)
+root.setLevel(old_level)
 
 
 # ── Live Delivery Tests ────────────────────────────────────────────────────────
