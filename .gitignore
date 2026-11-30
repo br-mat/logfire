@@ -43,6 +43,7 @@ suggestions/
 
 # Claude
 .claude/
+.claudeignore
 
 # Agents / local scratch
 .agent-lock
